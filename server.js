@@ -453,6 +453,7 @@ function cpHtml(c,{photoUrl=id=>`/kp/${c.id}/photo/${encodeURIComponent(id)}${c.
   const canvas=allItems.filter(x=>x.calc_group==='canvas');
   const services=allItems.filter(x=>x.calc_group==='services');
   const products=allItems.filter(x=>x.calc_group==='products');
+  const canvasArea=canvas.reduce((s,x)=>s+(Number(x.qty)||0),0);
   const canvasSubtotal=canvas.reduce((s,x)=>s+(Number(x.qty)||0)*(Number(x.price)||0),0);
   const servicesSubtotal=services.reduce((s,x)=>s+(Number(x.qty)||0)*(Number(x.price)||0),0);
   const productsSubtotal=products.reduce((s,x)=>s+(Number(x.qty)||0)*(Number(x.price)||0),0);
@@ -471,12 +472,19 @@ function cpHtml(c,{photoUrl=id=>`/kp/${c.id}/photo/${encodeURIComponent(id)}${c.
   const canvasDiscount=combinedServicesSubtotal?servicesDiscount*(canvasSubtotal/combinedServicesSubtotal):0;
   const materialDiscount=servicesDiscount-canvasDiscount;
   const appliedServicesDiscount=useLegacySplit?(legacyCeilingInfo.type!=='none'?legacyCeilingInfo:legacyLightingInfo):servicesDiscountInfo;
-  const rub=v=>`${Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`;
+  const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+  const rub=v=>`${formatNumber.format(Number(v||0))} ₽`;
   const rows=(arr)=>arr.map((x,i)=>{
     const photo=x.include_photo&&x.photo_id?photoUrl(x.photo_id):null;
-    return `<tr><td class="r">${i+1}.</td><td class="item-cell">${esc(x.name)}${photo?`<img class="item-photo" src="${esc(photo)}" alt="${esc(x.name)}">`:''}</td><td class="r qty-cell">${Number(x.qty)||0}</td><td class="unit-cell">${esc(x.unit)}</td><td class="r money-cell">${rub(x.price)}</td><td class="r money-cell strong">${rub((Number(x.qty)||0)*(Number(x.price)||0))}</td></tr>`;
+    const quantity=Number(x.qty)||0;
+    const amount=quantity*(Number(x.price)||0);
+    const installationByArea=canvasArea>0&&x.calc_group==='services'&&x.name===AUTO_INSTALL_NAME;
+    const displayQuantity=installationByArea?formatNumber.format(canvasArea):quantity;
+    const displayUnit=installationByArea?'м²':x.unit;
+    const displayPrice=installationByArea?amount/canvasArea:x.price;
+    return `<tr><td class="r">${i+1}.</td><td class="item-cell">${esc(x.name)}${photo?`<img class="item-photo" src="${esc(photo)}" alt="${esc(x.name)}">`:''}</td><td class="r qty-cell">${displayQuantity}</td><td class="unit-cell">${esc(displayUnit)}</td><td class="r money-cell">${rub(displayPrice)}</td><td class="r money-cell strong">${rub(amount)}</td></tr>`;
   }).join('');
-  const mini=(sub,disc,d)=>`<div class="mini"><div><span>Подытог</span><b>${rub(sub)}</b></div><div class="discount-line"><span>${esc(discountLabel(d))}</span><b>− ${rub(disc)}</b></div>${d?.reason?`<div class="comment-line"><span>Комментарий к скидке</span><span>${esc(d.reason)}</span></div>`:''}</div>`;
+  const mini=(sub,disc,d)=>`<div class="mini"><div><span>Подытог</span><b>${rub(sub)}</b></div>${disc>0?`<div class="discount-line"><span>${esc(discountLabel(d))}</span><b>− ${rub(disc)}</b></div>${d?.reason?`<div class="comment-line"><span>Комментарий к скидке</span><span>${esc(d.reason)}</span></div>`:''}`:''}</div>`;
   const block=(title,arr,sub,disc,d,extra='')=>arr.length?`<section class="estimate-section">
     <div class="section-title"><span>${esc(title)}</span><b>${rub(sub-disc)}</b></div>
     ${extra}
@@ -486,8 +494,7 @@ function cpHtml(c,{photoUrl=id=>`/kp/${c.id}/photo/${encodeURIComponent(id)}${c.
     </table></div>
     ${mini(sub,disc,d)}
   </section>`:'';
-  const canvasArea=c.calculation_type==='quick'?0:canvas.reduce((s,x)=>s+(Number(x.qty)||0),0);
-  const areaLine=canvasArea?`<div class="area-line">Общая площадь полотен: <b>${Number(canvasArea).toLocaleString('ru-RU',{maximumFractionDigits:2})} м²</b></div>`:'';
+  const areaLine=c.calculation_type!=='quick'&&canvasArea>0?`<div class="area-line">Общая площадь полотен: <b>${formatNumber.format(canvasArea)} м²</b></div>`:'';
   const servicesHtml=block('ПОЛОТНА',canvas,canvasSubtotal,canvasDiscount,appliedServicesDiscount,areaLine)
     +block('УСЛУГИ И МАТЕРИАЛЫ',services,servicesSubtotal,materialDiscount,appliedServicesDiscount)
     +block('ТОВАРЫ',products,productsSubtotal,productsDiscount,normalizeDiscount(c.discount?.products));

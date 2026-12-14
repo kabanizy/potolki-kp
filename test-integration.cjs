@@ -5,6 +5,11 @@ async function start(){child=spawn(process.execPath,[path.join(__dirname,'server
 async function stop(){await new Promise(resolve=>{child.once('exit',resolve);child.kill()})}
 async function call(url,method='GET',data,cookie,expect=200){const r=await fetch(base+url,{method,redirect:'manual',headers:{'Content-Type':'application/json','X-Requested-With':'calculator',...(cookie?{cookie}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})});const body=await r.text();assert.equal(r.status,expect,url+' '+body);return {data:body?JSON.parse(body):{},cookie:r.headers.get('set-cookie')?.split(';')[0]}}
 async function login(name,pass){return (await call('/login','POST',{login:name,password:pass})).cookie}
+function installationCells(html){
+ const row=html.match(/<td class="item-cell">Установка полотна<\/td><td class="r qty-cell">([^<]+)<\/td><td class="unit-cell">([^<]+)<\/td><td class="r money-cell">([^<]+)<\/td><td class="r money-cell strong">([^<]+)<\/td>/u);
+ assert.ok(row,'KP shows an installation row');
+ return row.slice(1).map(value=>value.replace(/[\u00a0\u202f]/g,' '));
+}
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
 async function photo(id,cookie){const r=await fetch(base+'/api/prices/'+id+'/photo',{method:'POST',headers:{cookie,'Content-Type':'image/png','X-Requested-With':'calculator'},body:png});assert.equal(r.status,201);return (await r.json()).photo_id}
 (async()=>{
@@ -42,13 +47,19 @@ async function photo(id,cookie){const r=await fetch(base+'/api/prices/'+id+'/pho
  assert.equal(original.items.filter(x=>x.name==='Установка полотна').length,1);assert.equal(original.items.find(x=>x.name==='Установка полотна').price,1600);assert.equal(original.items.find(x=>x.name==='Установка полотна').qty,1);
  const published=(await call('/api/calculations/'+saved.id+'/publish','POST',{},anna)).data;
  const cpBefore=await fetch(published.url).then(r=>r.text());assert(cpBefore.includes('/photo/'+ph));assert(cpBefore.includes('item-photo'));
+ assert.deepEqual(installationCells(cpBefore),['3','м²','533,33 ₽','1 600 ₽']);
+ assert(cpBefore.includes('class="discount-line"'),'positive discounts remain visible');
  await photo(first.id,admin);await call('/api/prices/'+first.id+'/photo','DELETE',undefined,admin);
  assert.equal(await fetch(published.url).then(r=>r.text()),cpBefore,'photo replacement must not change KP');
  assert.equal((await fetch(published.url.replace('?','/photo/'+ph+'?'))).status,200);
  assert.equal((await fetch(base+'/kp/'+saved.id)).status,404,'new KP requires token');
- const direct=(await call('/api/calculations','POST',{...draft,client_name:'Публикация при сохранении',items:[make(other,1,3)],publish:true},anna,201)).data;
+ const direct=(await call('/api/calculations','POST',{...draft,client_name:'Публикация при сохранении',items:[make(other,2.5,3)],discount:{services:{type:'fixed',value:0,reason:'Скрытый комментарий к скидке'}},publish:true},anna,201)).data;
  assert.match(new URL(direct.url).searchParams.get('t'),/^[0-9a-f]{48}$/);
- assert.equal((await fetch(direct.url)).status,200,'saving and publishing returns a working public link');
+ const directPage=await fetch(direct.url);
+ assert.equal(directPage.status,200,'saving and publishing returns a working public link');
+ const directHtml=await directPage.text();
+ assert.deepEqual(installationCells(directHtml),['2,5','м²','600 ₽','1 500 ₽']);
+ assert.doesNotMatch(directHtml,/class="discount-line"|Без скидки|Скрытый комментарий к скидке/u);
  const updated=(await call('/api/calculations/'+direct.id,'PUT',{...draft,client_name:'КП обновлено',items:[make(other,1,3)],publish:true},anna)).data;
  assert.deepEqual(updated,direct,'updating a published calculation keeps its link');
  assert((await fetch(updated.url).then(r=>r.text())).includes('КП обновлено'));
@@ -86,7 +97,9 @@ async function photo(id,cookie){const r=await fetch(base+'/api/prices/'+id+'/pho
  await call('/api/quick-settings/'+qs[1].id,'DELETE',undefined,admin);
  const reordered=(await call('/api/quick-settings','GET',undefined,admin)).data;assert(reordered.every((r,i)=>r.sort_order===i));assert.equal(reordered[0].id,added.id);
  const quick={...draft,calculation_type:'quick',items:[{...make(first,2,91),settingId:added.id}]};const quickSaved=(await call('/api/calculations','POST',{...quick,publish:true},admin,201)).data;
- assert.equal((await fetch(quickSaved.url)).status,200,'quick calculation returns a working public link');
+ const quickPage=await fetch(quickSaved.url);
+ assert.equal(quickPage.status,200,'quick calculation returns a working public link');
+ assert.deepEqual(installationCells(await quickPage.text()),['2','м²','900 ₽','1 800 ₽']);
  const quickRead=(await call('/api/calculations/'+quickSaved.id,'GET',undefined,admin)).data;assert.equal(quickRead.area,12.5);assert.equal(quickRead.items[0].settingId,added.id);assert.equal(quickRead.items[0].qty,2);assert.equal(quickRead.items.find(x=>x.name==='Установка полотна').price,1800);
  const genericSetting=(await call('/api/quick-settings','POST',{name:'Монтаж светильников',price_source:'manual',calc_group:'services',custom_options:[]},admin,201)).data.id;
  const genericDraft={...draft,calculation_type:'quick',items:[{id:'generic-row',settingId:genericSetting,name:'Подменённое название',unit:'шт',qty:5,price:700,calc_group:'services'}]};
