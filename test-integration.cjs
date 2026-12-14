@@ -15,12 +15,23 @@ async function photo(id,cookie){const r=await fetch(base+'/api/prices/'+id+'/pho
 (async()=>{
  await start();
  const publicPage=await fetch(base+'/catalog.html',{redirect:'manual'});assert.equal(publicPage.status,200);assert((await publicPage.text()).includes('/api/public-prices'));
+ for(const path of ['/prices','/catalog','/prices.html']){
+  const page=await fetch(base+path);
+  assert.equal(page.status,200);
+  assert.equal(page.url,base+'/catalog.html');
+  assert((await page.text()).includes('/api/public-prices'));
+ }
+ await call('/api/prices','POST',{name:'Protected'},undefined,401);
  const publicPrices=(await call('/api/public-prices')).data;assert(publicPrices.length>0);assert(publicPrices.some(section=>section.items.some(item=>item.price!=null)));
  await call('/api/prices','GET',undefined,undefined,401);
  let admin=await login('admin','AdminTest2026');let db=new DatabaseSync(dbpath);const initialPrices=db.prepare('SELECT id,price FROM price_items ORDER BY id').all();
+ const priceEditor=await fetch(base+'/prices.html',{headers:{cookie:admin},redirect:'manual'});
+ assert.equal(priceEditor.status,200);assert((await priceEditor.text()).includes('id="itemForm"'));
  assert(!db.prepare('SELECT password_hash FROM users').get().password_hash.includes('AdminTest2026'));
  const invite=(await call('/api/invitations','POST',{},admin,201)).data.code;
  const registered=await call('/register','POST',{name:'Анна',login:'anna',password:'Manager2026',code:invite},null,201);let anna=registered.cookie;
+ const viewerPrice=await fetch(base+'/prices.html',{headers:{cookie:anna},redirect:'manual'});
+ assert.equal(viewerPrice.status,302);assert.equal(viewerPrice.headers.get('location'),'/catalog.html');
  await call('/register','POST',{name:'Повтор',login:'anna2',password:'Manager2026',code:invite},null,400);
  const id=(await call('/api/me','GET',undefined,anna)).data.user.id;
  const second=(await call('/api/users','POST',{name:'Борис',login:'boris',password:'Manager2026'},admin,201)).data.id;let boris=await login('boris','Manager2026');

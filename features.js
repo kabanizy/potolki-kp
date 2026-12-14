@@ -46,6 +46,7 @@ function setup({app,db,dbPath,getPrices,getCalc,normalize,cpHtml,publicKpUrl}){
   const photoDir=process.env.PHOTO_DIR||path.join(path.dirname(dbPath),'photos');
   fs.mkdirSync(photoDir,{recursive:true});
   function can(user,key){return !!user&&(user.role==='admin'||user.permissions[key]===true)}
+  function canManagePrice(user){return ['add_items','edit_items','edit_prices','delete_items','manage_photos'].some(key=>can(user,key))}
   function userView(row){if(!row)return null;const permissions={...DEFAULTS,...JSON.parse(row.permissions_json||'{}')};return {id:row.id,name:row.name,login:row.login,role:row.role,active:!!row.active,created_at:row.created_at,permissions:row.role==='admin'?Object.fromEntries(Object.keys(PERMISSIONS).map(k=>[k,true])):permissions}}
   function requirePermission(req,key){if(!can(req.user,key))fail('Нет права: '+PERMISSIONS[key],403)}
   function tokenFrom(req){const pair=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('sid='));return pair?pair.slice(4):''}
@@ -86,6 +87,12 @@ function setup({app,db,dbPath,getPrices,getCalc,normalize,cpHtml,publicKpUrl}){
   }));
   app.post('/logout',(req,res)=>{db.prepare('DELETE FROM user_sessions WHERE token_hash=?').run(hash(tokenFrom(req)));res.setHeader('Set-Cookie','sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');res.redirect('/login')});
   app.get('/logout',(req,res)=>res.send('<form method="post"><button>Выйти из аккаунта</button></form>'));
+  app.get(['/prices','/catalog'],(_req,res)=>res.redirect('/catalog.html'));
+  app.get('/prices.html',(req,res,next)=>{
+    if(canManagePrice(req.user))return next();
+    res.setHeader('Cache-Control','private, no-store');
+    res.redirect('/catalog.html');
+  });
   app.use((req,res,next)=>{
     if(/^\/kp\//.test(req.path)||/^\/public-photo\//.test(req.path)||['/login','/register','/login.html','/register.html','/catalog.html','/api/public-prices','/account.css','/auth.js'].includes(req.path))return next();
     if(!req.user){if(req.path.startsWith('/api/'))return res.status(401).json({error:'Требуется вход в аккаунт'});return res.redirect('/login')}
@@ -275,7 +282,7 @@ function setup({app,db,dbPath,getPrices,getCalc,normalize,cpHtml,publicKpUrl}){
   // Central server-side guards also cover the original catalogue editing endpoints.
   app.use(guard((req,res,next)=>{
     let p;try{p=decodeURIComponent(req.path).replace(/\/+$/,'')||'/'}catch{fail('Некорректный адрес')};const m=req.method;
-    if(p==='/prices.html'&&!['add_items','edit_items','edit_prices','delete_items','manage_photos'].some(k=>can(req.user,k)))fail('Нет доступа к управлению прайсом',403);
+    if(p==='/prices.html'&&!canManagePrice(req.user))fail('Нет доступа к управлению прайсом',403);
     if(p==='/quick-settings.html')requirePermission(req,'manage_quick');
     if(p==='/users.html'&&!can(req.user,'manage_users')&&!can(req.user,'manage_permissions'))fail('Нет доступа к пользователям',403);
     if(p==='/invitations.html')requirePermission(req,'manage_invites');
